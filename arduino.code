@@ -1,0 +1,155 @@
+#include <Wire.h>
+#include <MPU6050.h>
+#include <LiquidCrystal_I2C.h>
+#include <SoftwareSerial.h>
+
+// MPU6050 object
+MPU6050 mpu;
+LiquidCrystal_I2C lcd(0x27, 16, 2);
+SoftwareSerial gsm(10, 11);  // TX=10, RX=11
+
+// Pin Definitions
+#define SOIL_PIN A0
+#define SMOKE_PIN A1
+#define FLAME_PIN 2
+#define WATER_PIN 3
+#define RAIN_PIN 4
+#define RELAY_PIN 5
+#define BUZZER 6
+#define RED_LED 7
+#define YELLOW_LED 8
+#define GREEN_LED 9
+
+// Thresholds
+#define SOIL_THRESHOLD 400
+#define SMOKE_THRESHOLD 300
+#define FLAME_THRESHOLD 1
+#define WATER_THRESHOLD 1
+#define RAIN_THRESHOLD 1
+#define ACCEL_THRESHOLD 15000  // Adjust for tilt/vibration
+
+// Phone Numbers (Owner + Departments)
+String phoneNumbers[] = {
+  "+9198XXXXXXXX", // Owner
+  "+9197XXXXXXXX", // Fire Dept
+  "+9196XXXXXXXX", // Disaster Mgmt
+  "+9195XXXXXXXX"  // Backup number
+};
+int numCount = 4;
+
+void setup() {
+  Serial.begin(9600);
+  gsm.begin(9600);
+  Wire.begin();
+  lcd.init();
+  lcd.backlight();
+
+  mpu.initialize();
+
+  pinMode(FLAME_PIN, INPUT);
+  pinMode(WATER_PIN, INPUT);
+  pinMode(RAIN_PIN, INPUT);
+  pinMode(RELAY_PIN, OUTPUT);
+  pinMode(BUZZER, OUTPUT);
+  pinMode(RED_LED, OUTPUT);
+  pinMode(YELLOW_LED, OUTPUT);
+  pinMode(GREEN_LED, OUTPUT);
+
+  lcd.setCursor(0, 0);
+  lcd.print("Disaster System");
+  delay(2000);
+  lcd.clear();
+}
+
+// Function to send SMS
+void sendSMS(String msg) {
+  for (int i = 0; i < numCount; i++) {
+    gsm.println("AT+CMGF=1");  
+    delay(500);
+    gsm.print("AT+CMGS=\"");
+    gsm.print(phoneNumbers[i]);
+    gsm.println("\"");
+    delay(500);
+    gsm.println(msg);
+    delay(500);
+    gsm.write(26);  // CTRL+Z to send
+    delay(2000);
+  }
+}
+
+void loop() {
+  int soilVal = analogRead(SOIL_PIN);
+  int smokeVal = analogRead(SMOKE_PIN);
+  int flameVal = digitalRead(FLAME_PIN);
+  int waterVal = digitalRead(WATER_PIN);
+  int rainVal = digitalRead(RAIN_PIN);
+
+  int16_t ax, ay, az;
+  mpu.getAcceleration(&ax, &ay, &az);
+
+  lcd.setCursor(0, 0);
+  lcd.print("Soil:");
+  lcd.print(soilVal);
+  lcd.print(" Smk:");
+  lcd.print(smokeVal);
+
+  lcd.setCursor(0, 1);
+  lcd.print("Fl:");
+  lcd.print(flameVal);
+  lcd.print(" Wt:");
+  lcd.print(waterVal);
+  lcd.print(" Rn:");
+  lcd.print(rainVal);
+
+  // Fire Detection
+  if (flameVal == LOW) {
+    digitalWrite(RELAY_PIN, HIGH); // Activate Pump
+    digitalWrite(BUZZER, HIGH);
+    digitalWrite(RED_LED, HIGH);
+    sendSMS("Fire detected! Activating pump and buzzer.");
+    delay(5000);
+  }
+
+  // Smoke Detection
+  if (smokeVal > SMOKE_THRESHOLD) {
+    digitalWrite(BUZZER, HIGH);
+    digitalWrite(YELLOW_LED, HIGH);
+    sendSMS("Smoke detected! Possible fire hazard.");
+    delay(5000);
+  }
+
+  // Flood/Water Detection
+  if (waterVal == HIGH) {
+    digitalWrite(BUZZER, HIGH);
+    digitalWrite(RED_LED, HIGH);
+    sendSMS(" Water level high! Flood warning.");
+    delay(5000);
+  }
+
+  // Rain Detection
+  if (rainVal == HIGH) {
+    digitalWrite(GREEN_LED, HIGH);
+    sendSMS(" Rain detected in area.");
+    delay(5000);
+  }
+
+  // Soil Dryness Detection
+  if (soilVal > SOIL_THRESHOLD) {
+    sendSMS(" Soil moisture low, irrigation needed.");
+    delay(5000);
+  }
+
+  // Motion/Vibration Detection
+  if (abs(ax) > ACCEL_THRESHOLD || abs(ay) > ACCEL_THRESHOLD || abs(az) > ACCEL_THRESHOLD) {
+    sendSMS(" Earthquake/Vibration detected! Evacuate immediately.");
+    delay(5000);
+  }
+
+  digitalWrite(RELAY_PIN, LOW);
+  digitalWrite(BUZZER, LOW);
+  digitalWrite(RED_LED, LOW);
+  digitalWrite(YELLOW_LED, LOW);
+  digitalWrite(GREEN_LED, LOW);
+
+  delay(1000);
+}
